@@ -25,7 +25,9 @@ bash scripts/run-tests.sh
 | `bash scripts/check-generated.sh` | Regenerates into a temp directory and diffs. |
 | `bash scripts/ci-setup.sh` | Installs the pinned compiler when the binary hash is missing. |
 
-The test program prints `ok 0.1.0` when every check passes. Run it from the repository root so `testdata/` and `VERSION` resolve.
+The test program prints `ok` and the version in `VERSION` when every check passes. Run it from the repository root so `testdata/` and `VERSION` resolve.
+
+`scripts/run-tests.sh` sets `RATTLE_DEBUG=1`. That turns on a second walk which checks that the encoded length matches the size helper. A build that omits that variable writes each value once. `scripts/rattle-build.sh` is that faster command.
 
 ## Decode and encode
 

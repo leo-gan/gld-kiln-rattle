@@ -431,17 +431,7 @@ impl<'a> Parser<'a> {
                         b'n' => out.push('\n'),
                         b'r' => out.push('\r'),
                         b't' => out.push('\t'),
-                        b'u' => {
-                            let mut code = 0u32;
-                            for _ in 0..4 {
-                                let hex = self.peek().ok_or("bad json unicode")?;
-                                self.index += 1;
-                                code = (code << 4)
-                                    | u32::from(hex_digit(hex).ok_or("bad json unicode")?);
-                            }
-                            let ch = char::from_u32(code).ok_or("bad json unicode")?;
-                            out.push(ch);
-                        }
+                        b'u' => out.push(self.u_escape()?),
                         _ => return Err("bad json escape".into()),
                     }
                 }
@@ -466,6 +456,40 @@ impl<'a> Parser<'a> {
 
     fn peek(&self) -> Option<u8> {
         self.bytes.get(self.index).copied()
+    }
+
+    fn u_escape(&mut self) -> Result<char, String> {
+        let code = self.hex4()?;
+        if (0xD800..=0xDBFF).contains(&code) {
+            if self.peek() != Some(b'\\') {
+                return Err("bad json surrogate".into());
+            }
+            self.index += 1;
+            if self.peek() != Some(b'u') {
+                return Err("bad json surrogate".into());
+            }
+            self.index += 1;
+            let low = self.hex4()?;
+            if !(0xDC00..=0xDFFF).contains(&low) {
+                return Err("bad json surrogate".into());
+            }
+            let unit = 0x10000 + (((code - 0xD800) << 10) | (low - 0xDC00));
+            return char::from_u32(unit).ok_or_else(|| "bad json unicode".to_string());
+        }
+        if (0xDC00..=0xDFFF).contains(&code) {
+            return Err("bad json surrogate".into());
+        }
+        char::from_u32(code).ok_or_else(|| "bad json unicode".to_string())
+    }
+
+    fn hex4(&mut self) -> Result<u32, String> {
+        let mut code = 0u32;
+        for _ in 0..4 {
+            let hex = self.peek().ok_or("bad json unicode")?;
+            self.index += 1;
+            code = (code << 4) | u32::from(hex_digit(hex).ok_or("bad json unicode")?);
+        }
+        Ok(code)
     }
 
     fn bump(&mut self, want: u8) -> Result<(), String> {

@@ -22,8 +22,9 @@ pub use error::{DecodeOpts, Error, DEFAULT_CAP};
 pub use frozen::{
     decode, decode_framed, decode_framed_with, decode_with, encode, encode_framed,
     encode_framed_with, encode_into, encode_with, write_bool, write_bytes, write_count, write_f32,
-    write_f64, write_i16, write_i32, write_i64, write_i8, write_str, write_u16, write_u32,
-    write_u64, write_u8, Reader,
+    write_f32s, write_f64, write_f64s, write_i16, write_i16s, write_i32, write_i32s, write_i64,
+    write_i64s, write_i8, write_str, write_u16, write_u16s, write_u32, write_u32s, write_u64,
+    write_u64s, write_u8, write_u8s, write_i8s, Reader,
 };
 pub use schema::{min_size, parse_type_text, type_hash, Schema};
 pub use schema_json::{schema_from_json, JsonSchema};
@@ -34,5 +35,5 @@ pub use tensor::{
 };
 pub use value::{Tensor, TensorDir, Value};
 
-/// Crate version. Kept in step with `VERSION` and `Cargo.toml`.
-pub const VERSION: &str = "0.1.0";
+/// Crate version. Kept in step with the `VERSION` file.
+pub const VERSION: &str = "0.2.0";

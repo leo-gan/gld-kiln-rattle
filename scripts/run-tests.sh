@@ -3,6 +3,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${root}"
+export RATTLE_DEBUG=1
 bash scripts/ci-setup.sh
 mkdir -p build
 python3 scripts/oracle_cases.py testdata/reference > build/oracle-bytes.json
