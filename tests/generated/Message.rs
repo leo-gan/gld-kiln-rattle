@@ -10,6 +10,7 @@ pub struct Meta {
 }
 
 impl Meta {
+    #[inline]
     pub fn encoded_size(&self) -> usize {
         let mut n = 0usize;
         n += 4 + self.region.len();
@@ -23,6 +24,7 @@ impl Meta {
         Ok(out)
     }
 
+    #[inline]
     pub fn encode_into(&self, out: &mut Vec<u8>) -> Result<(), Error> {
         write_str(out, &self.region, DEFAULT_CAP)?;
         write_bool(out, self.flag);
@@ -36,6 +38,7 @@ impl Meta {
         Ok(value)
     }
 
+    #[inline]
     pub fn read_from(reader: &mut Reader<'_>) -> Result<Self, Error> {
         let region = reader.string_owned()?;
         let flag = reader.bool()?;
@@ -60,6 +63,7 @@ pub struct Message {
 }
 
 impl Message {
+    #[inline]
     pub fn encoded_size(&self) -> usize {
         let mut n = 0usize;
         n += 1;
@@ -80,6 +84,7 @@ impl Message {
         Ok(out)
     }
 
+    #[inline]
     pub fn encode_into(&self, out: &mut Vec<u8>) -> Result<(), Error> {
         write_bool(out, self.f_bool);
         write_i32(out, self.f_int32);
@@ -100,6 +105,7 @@ impl Message {
         Ok(value)
     }
 
+    #[inline]
     pub fn read_from(reader: &mut Reader<'_>) -> Result<Self, Error> {
         let f_bool = reader.bool()?;
         let f_int32 = reader.i32()?;

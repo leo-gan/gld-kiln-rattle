@@ -452,6 +452,7 @@ fn render_struct(item: &StructDef, structs: &[StructDef], uses: &mut UseSet) -> 
     }
     out.push_str("}\n\n");
     out.push_str(&format!("impl {} {{\n", item.name));
+    out.push_str("    #[inline]\n");
     out.push_str("    pub fn encoded_size(&self) -> usize {\n");
     out.push_str("        let mut n = 0usize;\n");
     for field in &item.fields {
@@ -464,6 +465,7 @@ fn render_struct(item: &StructDef, structs: &[StructDef], uses: &mut UseSet) -> 
     out.push_str("        self.encode_into(&mut out)?;\n");
     out.push_str("        Ok(out)\n");
     out.push_str("    }\n\n");
+    out.push_str("    #[inline]\n");
     out.push_str("    pub fn encode_into(&self, out: &mut Vec<u8>) -> Result<(), Error> {\n");
     for field in &item.fields {
         out.push_str(&encode_stmt(field)?);
@@ -476,6 +478,7 @@ fn render_struct(item: &StructDef, structs: &[StructDef], uses: &mut UseSet) -> 
     out.push_str("        reader.finish()?;\n");
     out.push_str("        Ok(value)\n");
     out.push_str("    }\n\n");
+    out.push_str("    #[inline]\n");
     out.push_str("    pub fn read_from(reader: &mut Reader<'_>) -> Result<Self, Error> {\n");
     for field in &item.fields {
         out.push_str(&decode_stmt(field, structs)?);
@@ -667,7 +670,7 @@ fn read_expr(ty: &Ty, structs: &[StructDef], owned_string_ref: bool) -> Result<S
             let min = min_of(inner, structs)?;
             let one = read_item(inner)?;
             format!(
-                "{{ let n = reader.dict_count({min})?; let mut tmp = BTreeMap::new(); let mut prev: Option<String> = None; for _ in 0..n {{ let k = reader.string_owned()?; if let Some(ref p) = prev {{ if k.as_bytes() <= p.as_bytes() {{ return Err(Error::Type); }} }} prev = Some(k.clone()); tmp.insert(k, {one}); }} tmp }}"
+                "{{ let n = reader.dict_count({min})?; let mut tmp = BTreeMap::new(); let mut prev: Option<&str> = None; for _ in 0..n {{ let k = reader.string()?; if let Some(p) = prev {{ if k.as_bytes() <= p.as_bytes() {{ return Err(Error::Type); }} }} prev = Some(k); tmp.insert(k.to_owned(), {one}); }} tmp }}"
             )
         }
         Ty::Named(name) => format!("{name}::read_from(reader)?"),

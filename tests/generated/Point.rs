@@ -11,6 +11,7 @@ pub struct Point {
 }
 
 impl Point {
+    #[inline]
     pub fn encoded_size(&self) -> usize {
         let mut n = 0usize;
         n += 4;
@@ -28,6 +29,7 @@ impl Point {
         Ok(out)
     }
 
+    #[inline]
     pub fn encode_into(&self, out: &mut Vec<u8>) -> Result<(), Error> {
         write_i32(out, self.x);
         write_i32(out, self.y);
@@ -45,6 +47,7 @@ impl Point {
         Ok(value)
     }
 
+    #[inline]
     pub fn read_from(reader: &mut Reader<'_>) -> Result<Self, Error> {
         let x = reader.i32()?;
         let y = reader.i32()?;

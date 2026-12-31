@@ -25,6 +25,9 @@ args=(
 # Tests set RATTLE_DEBUG=1 so that check stays on. A normal build writes once.
 if [[ "${RATTLE_DEBUG:-}" != "1" ]]; then
   args+=(--no-debug-assertions "${crate}" --no-debug-assertions kiln)
+  if [[ "${RATTLE_EXTRA:-}" != *"-O3"* && "${RATTLE_EXTRA:-}" != *"--baseline"* ]]; then
+    args+=(-O3 --whole-program)
+  fi
 fi
 if [[ -n "${RATTLE_EXTRA:-}" ]]; then
   # shellcheck disable=SC2206

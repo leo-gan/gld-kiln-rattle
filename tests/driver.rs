@@ -21,6 +21,12 @@ fn main() {
     wire::depth_limit_is_sixty_four_containers();
     wire::signed_byte_list_round_trips();
     wire::struct_list_pool_reuse_keeps_values();
+    wire::bool_tensor_swar_lengths_and_positions();
+    wire::swar_ascii_and_utf8_strings();
+    wire::primitive_lists_round_trip_and_errors();
+    wire::fixed_and_variable_scalar_struct_lists();
+    wire::multi_tensor_twenty_named_and_errors();
+    wire::dict_sorted_unsorted_and_equal_keys();
     oracle::kiln_ref_round_trip();
     generated_roundtrip::point_optional_label_round_trip();
     generated_roundtrip::message_nested_round_trip();
