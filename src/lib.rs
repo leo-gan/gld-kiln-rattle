@@ -36,4 +36,4 @@ pub use tensor::{
 pub use value::{Tensor, TensorDir, Value};
 
 /// Crate version. Kept in step with the `VERSION` file.
-pub const VERSION: &str = "0.2.0";
+pub const VERSION: &str = "0.3.0";

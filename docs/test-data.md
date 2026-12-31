@@ -28,4 +28,4 @@ Tensor payloads of accept cases must be slices of the input buffer.
 
 `testdata/reference/kiln_ref.py` is a copy of the Frozen reference encoder. `scripts/oracle_cases.py` runs it with `python3` and writes `build/oracle-bytes.json`. `tests/oracle.rs` reads that file and compares bytes. The oracle covers Point, Message, lists, options, dicts, and framed values, including negative zero and a quiet NaN payload. The library does not import that module at run time.
 
-`VERSION` must equal `kiln::VERSION`. Both are `0.2.0` in this tree.
+`VERSION` must equal `kiln::VERSION`. Both are `0.3.0` in this tree.
