@@ -1426,7 +1426,8 @@ fn read_i32_i32_list<'a>(
     }
     let mut p = *i;
     for _ in 0..n {
-        let word = load_u64(buf, p);
+        // One unaligned load. x86-64 is little-endian, so the low half is x.
+        let word = unsafe { std::ptr::read_unaligned(buf.as_ptr().add(p).cast::<u64>()) };
         p += 8;
         let mut values = bufs.pop().unwrap();
         if !values.is_empty() {
