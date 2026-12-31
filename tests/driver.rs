@@ -32,6 +32,7 @@ fn main() {
     descending_dict_key_is_type();
     bool_tensor_rejects_a_byte_above_one();
     json_surrogate_pair();
+    cyclic_schema_is_schema_error();
     println!("ok {}", kiln::VERSION);
 }
 
@@ -170,6 +171,12 @@ fn json_surrogate_pair() {
     let value = kiln::json::Json::parse("\"\\uD83D\\uDE00\"").expect("emoji");
     assert_eq!(value.as_str(), Some("😀"));
     assert!(kiln::json::Json::parse("\"\\uD800\"").is_err());
+}
+
+fn cyclic_schema_is_schema_error() {
+    let text = r##"{"title":"Loop","type":"object","properties":{"n":{"$ref":"#/$defs/Loop"}},"$defs":{"Loop":{"$ref":"#/$defs/Loop"}}}"##;
+    let err = kiln::schema_from_json(text).expect_err("cycle");
+    assert_eq!(err, Error::Schema);
 }
 
 fn hostile_list_is_eof() {
