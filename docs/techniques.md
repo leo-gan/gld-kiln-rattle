@@ -39,7 +39,7 @@ The empty tensors-struct frame, `struct{id:i64,batch:tensors}`, hashes to `0xe58
 | Encode 100,000 `{x:i32,y:i32}` rows | about 0.4 ms on a quiet run, about 1.6 ms when the machine is busy |
 | Decode those rows, first call | about 4 ms |
 | Decode those rows again | about 1.3 ms |
-| Decode a 1 MiB `bool` tensor | about 0.25–0.5 ms |
+| Decode a 1 MiB `bool` tensor | about 0.23–0.26 ms |
 
 The same point list takes about 1.5 ms to encode when the debug size walk is on. The walk is what `RATTLE_DEBUG=1` enables.
 

@@ -118,11 +118,13 @@ fn zeros(buf: &[u8]) -> bool {
 fn bool_bytes(buf: &[u8]) -> bool {
     let mask = 0xfefefefefefefefeu64;
     let mut index = 0;
+    let mut acc = 0u64;
     while index + 8 <= buf.len() {
-        if word_at(buf, index) & mask != 0 {
-            return false;
-        }
+        acc |= word_at(buf, index) & mask;
         index += 8;
+    }
+    if acc != 0 {
+        return false;
     }
     while index < buf.len() {
         if buf[index] > 1 {
