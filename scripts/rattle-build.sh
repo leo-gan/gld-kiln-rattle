@@ -20,6 +20,18 @@ if [[ ! -x "${bin}" ]]; then
 fi
 args=(
   build --unproved --threads "${RATTLE_THREADS:-8}"
+)
+# Debug assertions make encode walk the value twice and compare lengths.
+# Tests set RATTLE_DEBUG=1 so that check stays on. A normal build writes once.
+if [[ "${RATTLE_DEBUG:-}" != "1" ]]; then
+  args+=(--no-debug-assertions "${crate}" --no-debug-assertions kiln)
+fi
+if [[ -n "${RATTLE_EXTRA:-}" ]]; then
+  # shellcheck disable=SC2206
+  extra=(${RATTLE_EXTRA})
+  args+=("${extra[@]}")
+fi
+args+=(
   --crate-name "${crate}"
   --output "${output}"
   --library-crates core,os,access,heap,global,alloc,std

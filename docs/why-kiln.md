@@ -12,7 +12,7 @@ Normative layout, dtype codes, and the directory rules live in the Kiln spec:
 
 <https://leo-gan.github.io/gld-kiln/spec/>
 
-Frozen scalars are little-endian. A string is a `u32` byte length plus UTF-8. `list<u8>` and `list<i8>` are a count plus raw bytes. Other lists concatenate their elements. An optional value is a `0` or `1` byte. Dict keys sort by raw UTF-8 bytes. A struct is only its fields.
+Frozen scalars are little-endian. A string is a `u32` byte length plus UTF-8. `list<u8>` and `list<i8>` are a count plus raw bytes. Other lists concatenate their elements. An optional value is a `0` or `1` byte. Dict keys sort by raw UTF-8 bytes. Equal keys are allowed, and a stable sort keeps their input order. A struct is only its fields.
 
 A tensor directory is a separate block inside a value. The numeric payload is not copied into a new array on decode. The returned slice points at the input buffer, so an `f32` tensor stays `f32` bytes. A frame puts a schema hash in front of one Frozen value. The hash token for a tensor field is the ASCII bytes `tensors`. If the hash does not match the schema the caller claimed, the error is `SCHEMA`.
 

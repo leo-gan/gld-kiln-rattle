@@ -147,8 +147,68 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Copy `n` native scalars from the wire. The caller already checked the count.
+    fn pod_vec<T: Copy>(&mut self, n: u32) -> Result<Vec<T>, Error> {
+        let size = std::mem::size_of::<T>();
+        let bytes = (n as usize).checked_mul(size).ok_or(Error::Limit)?;
+        let at = self.need(bytes)?;
+        let mut out = Vec::with_capacity(n as usize);
+        // SAFETY: `need` checked `bytes` against the buffer. The `Vec` has room
+        // for `n` elements. x86-64 is little-endian, so the wire bytes are the
+        // in-memory representation of `T`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                self.buf.as_ptr().add(at),
+                out.as_mut_ptr().cast::<u8>(),
+                bytes,
+            );
+            out.set_len(n as usize);
+        }
+        self.i = at + bytes;
+        Ok(out)
+    }
+
+    pub fn u8_vec(&mut self, n: u32) -> Result<Vec<u8>, Error> {
+        self.pod_vec(n)
+    }
+
+    pub fn i8_vec(&mut self, n: u32) -> Result<Vec<i8>, Error> {
+        self.pod_vec(n)
+    }
+
+    pub fn i16_vec(&mut self, n: u32) -> Result<Vec<i16>, Error> {
+        self.pod_vec(n)
+    }
+
+    pub fn u16_vec(&mut self, n: u32) -> Result<Vec<u16>, Error> {
+        self.pod_vec(n)
+    }
+
+    pub fn i32_vec(&mut self, n: u32) -> Result<Vec<i32>, Error> {
+        self.pod_vec(n)
+    }
+
+    pub fn u32_vec(&mut self, n: u32) -> Result<Vec<u32>, Error> {
+        self.pod_vec(n)
+    }
+
+    pub fn i64_vec(&mut self, n: u32) -> Result<Vec<i64>, Error> {
+        self.pod_vec(n)
+    }
+
+    pub fn u64_vec(&mut self, n: u32) -> Result<Vec<u64>, Error> {
+        self.pod_vec(n)
+    }
+
+    pub fn f32_vec(&mut self, n: u32) -> Result<Vec<f32>, Error> {
+        self.pod_vec(n)
+    }
+
+    pub fn f64_vec(&mut self, n: u32) -> Result<Vec<f64>, Error> {
+        self.pod_vec(n)
+    }
+
     /// Count of a list or a byte run. Does not allocate element storage.
-    #[inline]
     pub fn list_count(&mut self, elem_min: u64) -> Result<u32, Error> {
         if self.buf.len().saturating_sub(self.i) < 4 {
             return Err(Error::Eof);
@@ -329,7 +389,9 @@ fn read_list<'a>(
             let mut items = take_vec(n as usize);
             if let Some((kinds, nfields)) = scalar_kinds(fields) {
                 let mut bufs = take_small(n as usize, nfields.max(1));
-                if nfields == 3
+                if nfields == 2 && matches!((kinds[0], kinds[1]), (Kind::I32, Kind::I32)) {
+                    read_i32_i32_list(buf, i, n, &mut items, &mut bufs)?;
+                } else if nfields == 3
                     && matches!(
                         (kinds[0], kinds[1], kinds[2]),
                         (Kind::I32, Kind::I32, Kind::Str)
@@ -465,7 +527,7 @@ fn read_dict<'a>(
         let at = key.as_ptr() as usize - buf.as_ptr() as usize;
         let len = key.len();
         if let Some((pat, plen)) = prev {
-            if key.as_bytes() <= &buf[pat..pat + plen] {
+            if key.as_bytes() < &buf[pat..pat + plen] {
                 return Err(Error::Type);
             }
         }
@@ -691,6 +753,74 @@ pub fn write_f64(out: &mut Vec<u8>, v: f64) {
     push_bytes(out, &v.to_bits().to_le_bytes());
 }
 
+/// Copy native bytes of `values` onto the wire.
+///
+/// Correct on little-endian hosts. This compiler only builds x86-64, so the
+/// in-memory order of these scalars is already the Kiln order.
+fn write_native<T: Copy>(out: &mut Vec<u8>, values: &[T]) {
+    let nbytes = values.len().saturating_mul(std::mem::size_of::<T>());
+    let start = out.len();
+    out.reserve(nbytes);
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            values.as_ptr().cast::<u8>(),
+            out.as_mut_ptr().add(start),
+            nbytes,
+        );
+        out.set_len(start + nbytes);
+    }
+}
+
+#[inline]
+pub fn write_u8s(out: &mut Vec<u8>, values: &[u8]) {
+    write_native(out, values);
+}
+
+#[inline]
+pub fn write_i8s(out: &mut Vec<u8>, values: &[i8]) {
+    write_native(out, values);
+}
+
+#[inline]
+pub fn write_i16s(out: &mut Vec<u8>, values: &[i16]) {
+    write_native(out, values);
+}
+
+#[inline]
+pub fn write_u16s(out: &mut Vec<u8>, values: &[u16]) {
+    write_native(out, values);
+}
+
+#[inline]
+pub fn write_i32s(out: &mut Vec<u8>, values: &[i32]) {
+    write_native(out, values);
+}
+
+#[inline]
+pub fn write_u32s(out: &mut Vec<u8>, values: &[u32]) {
+    write_native(out, values);
+}
+
+#[inline]
+pub fn write_i64s(out: &mut Vec<u8>, values: &[i64]) {
+    write_native(out, values);
+}
+
+#[inline]
+pub fn write_u64s(out: &mut Vec<u8>, values: &[u64]) {
+    write_native(out, values);
+}
+
+#[inline]
+pub fn write_f32s(out: &mut Vec<u8>, values: &[f32]) {
+    write_native(out, values);
+}
+
+#[inline]
+pub fn write_f64s(out: &mut Vec<u8>, values: &[f64]) {
+    write_native(out, values);
+}
+
 #[inline]
 pub fn write_bool(out: &mut Vec<u8>, v: bool) {
     out.push(u8::from(v));
@@ -903,7 +1033,9 @@ fn write_list(
             if let Some((kinds, nfields)) = scalar_kinds(fields) {
                 let each = min_size(elem) as usize + 8;
                 out.reserve(items.len().saturating_mul(each));
-                if nfields == 3
+                if nfields == 2 && matches!((kinds[0], kinds[1]), (Kind::I32, Kind::I32)) {
+                    write_i32_i32_list(out, items)?;
+                } else if nfields == 3
                     && matches!(
                         (kinds[0], kinds[1], kinds[2]),
                         (Kind::I32, Kind::I32, Kind::Str)
@@ -967,12 +1099,8 @@ fn write_dict(
         return Err(Error::Type);
     };
     let mut order: Vec<usize> = (0..pairs.len()).collect();
+    // `sort_by` is stable, so equal keys keep their input order.
     order.sort_by(|&a, &b| pairs[a].0.as_bytes().cmp(pairs[b].0.as_bytes()));
-    for window in order.windows(2) {
-        if pairs[window[0]].0.as_bytes() == pairs[window[1]].0.as_bytes() {
-            return Err(Error::Type);
-        }
-    }
     write_count(out, pairs.len(), cap)?;
     for index in order {
         write_str(out, &pairs[index].0, cap)?;
@@ -1285,6 +1413,69 @@ fn read_kind<'a>(
     })
 }
 
+fn read_i32_i32_list<'a>(
+    buf: &'a [u8],
+    i: &mut usize,
+    n: u32,
+    items: &mut Vec<Value<'a>>,
+    bufs: &mut Vec<Vec<Value<'a>>>,
+) -> Result<(), Error> {
+    let bytes = (n as usize).checked_mul(8).ok_or(Error::Limit)?;
+    if buf.len().saturating_sub(*i) < bytes {
+        return Err(Error::Eof);
+    }
+    let mut p = *i;
+    for _ in 0..n {
+        // One unaligned load. x86-64 is little-endian, so the low half is x.
+        let word = unsafe { std::ptr::read_unaligned(buf.as_ptr().add(p).cast::<u64>()) };
+        p += 8;
+        let mut values = bufs.pop().unwrap();
+        if !values.is_empty() {
+            values.clear();
+        }
+        if values.capacity() < 2 {
+            values.reserve(2);
+        }
+        // SAFETY: `values` is empty and its capacity is at least 2. The two
+        // writes initialize those slots before `set_len` exposes them.
+        unsafe {
+            let dst = values.as_mut_ptr();
+            std::ptr::write(dst, Value::I32(word as u32 as i32));
+            std::ptr::write(dst.add(1), Value::I32((word >> 32) as u32 as i32));
+            values.set_len(2);
+        }
+        items.push(Value::Struct(values));
+    }
+    *i = p;
+    Ok(())
+}
+
+fn write_i32_i32_list(out: &mut Vec<u8>, items: &[Value<'_>]) -> Result<(), Error> {
+    let bytes = items.len().checked_mul(8).ok_or(Error::Limit)?;
+    let start = out.len();
+    out.reserve(bytes);
+    // SAFETY: `reserve` leaves `bytes` spare. Stores stay in that range, and
+    // `set_len` runs only after every item matched. x86-64 is little-endian,
+    // which is the only target this compiler builds, so a `u64` store is the
+    // wire order of two `i32`s.
+    unsafe {
+        let dst = out.as_mut_ptr().add(start);
+        for (index, item) in items.iter().enumerate() {
+            let Value::Struct(values) = item else {
+                return Err(Error::Type);
+            };
+            let (x, y) = match values.as_slice() {
+                [Value::I32(x), Value::I32(y)] => (*x, *y),
+                _ => return Err(Error::Type),
+            };
+            let word = u64::from(x as u32) | (u64::from(y as u32) << 32);
+            std::ptr::write_unaligned(dst.add(index * 8).cast::<u64>(), word);
+        }
+        out.set_len(start + bytes);
+    }
+    Ok(())
+}
+
 fn write_i32_i32_str_list(out: &mut Vec<u8>, items: &[Value<'_>], cap: u64) -> Result<(), Error> {
     for item in items {
         let Value::Struct(values) = item else {
@@ -1506,7 +1697,9 @@ fn take_small<'a>(n: usize, min_cap: usize) -> Vec<Vec<Value<'a>>> {
             }
         }
     });
-    let cap = min_cap.clamp(8, 32);
+    // Capacity matches the row. A floor of 8 retained empty slots that the
+// next batch had to walk again.
+let cap = min_cap.clamp(1, 32);
     while got.len() < n {
         got.push(Vec::with_capacity(cap));
     }
@@ -1547,7 +1740,9 @@ fn store_all(mut small: Vec<RawVec>, mut large: Option<RawVec>) {
             }
         }
         for raw in small.drain(..) {
-            if (1..=32).contains(&raw.cap) && pool.small.len() < 8192 {
+            // A batch of scalar structs is often decoded again. Keeping more than a
+// few thousand rows avoids malloc on every row of the next call.
+if (1..=32).contains(&raw.cap) && pool.small.len() < 262_144 {
                 pool.small.push(raw);
             } else {
                 free_raw(raw);

@@ -91,8 +91,48 @@ fn lu64(buf: &[u8], i: usize) -> u64 {
     ])
 }
 
+fn word_at(buf: &[u8], index: usize) -> u64 {
+    // SAFETY: callers pass an index with eight bytes still in `buf`. The load
+    // is little-endian because this compiler only builds x86-64.
+    unsafe { std::ptr::read_unaligned(buf.as_ptr().add(index).cast::<u64>()) }
+}
+
 fn zeros(buf: &[u8]) -> bool {
-    buf.iter().all(|&b| b == 0)
+    let mut index = 0;
+    while index + 8 <= buf.len() {
+        if word_at(buf, index) != 0 {
+            return false;
+        }
+        index += 8;
+    }
+    while index < buf.len() {
+        if buf[index] != 0 {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Every byte is 0 or 1. A word whose high bits are clear has only those bytes.
+fn bool_bytes(buf: &[u8]) -> bool {
+    let mask = 0xfefefefefefefefeu64;
+    let mut index = 0;
+    let mut acc = 0u64;
+    while index + 8 <= buf.len() {
+        acc |= word_at(buf, index) & mask;
+        index += 8;
+    }
+    if acc != 0 {
+        return false;
+    }
+    while index < buf.len() {
+        if buf[index] > 1 {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 struct Raw<'a> {
@@ -448,7 +488,7 @@ pub fn decode_tensors<'a>(buf: &'a [u8], opts: DecodeOpts) -> Result<TensorDir<'
                 }
             }
         }
-        if !opts.trusted && item.dtype == DTYPE_BOOL && region.iter().any(|&byte| byte > 1) {
+        if !opts.trusted && item.dtype == DTYPE_BOOL && !bool_bytes(region) {
             return Err(Error::Type);
         }
     }

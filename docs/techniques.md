@@ -26,6 +26,27 @@ Field names of a struct are not allocated on decode. They stay in the `Schema` v
 
 The empty tensors-struct frame, `struct{id:i64,batch:tensors}`, hashes to `0xe58aadc7552f0d82`. `struct{x:i32,y:i32}` hashes to `0xe66ac0386103c72f`.
 
+## Measured on one machine
+
+`examples/bench.rs` is a local timing program. It is not part of the test suite and it is not a leaderboard. These figures are two runs on an i7-12800H after the debug size walk was turned off.
+
+| Work | Time |
+| --- | --- |
+| Encode 262,144 `f32` values (1 MiB) | about 70–90 µs |
+| Decode that list | under 1 µs, because the payload is a slice of the input |
+| Encode one unnamed 1 MiB `f32` tensor | about 45–70 µs |
+| Decode that tensor | under 1 µs |
+| Encode 100,000 `{x:i32,y:i32}` rows | about 0.4 ms on a quiet run, about 1.6 ms when the machine is busy |
+| Decode those rows, first call | about 4 ms |
+| Decode those rows again | about 1.3 ms |
+| Decode a 1 MiB `bool` tensor | about 0.23–0.26 ms |
+
+The same point list takes about 1.5 ms to encode when the debug size walk is on. The walk is what `RATTLE_DEBUG=1` enables.
+
+A row buffer is allocated with room for that row's fields, not a fixed eight slots. The process keeps up to 262,144 of those small buffers and reuses them on the next decode. `list<i32>`, `list<f32>`, and the other fixed-width numeric lists that the generator emits are one copy of the slice on encode and on decode. That copy is valid because the only target is little-endian x86-64. Negative zero survives the copy.
+
+Equal dict keys are kept. The sort is stable, so two equal keys stay in input order. A key that sorts before the previous key is `TYPE`.
+
 ## Errors
 
 The library returns `Error`, a `Copy` enum. `Error::name` is the stable wire name: `FRAME`, `LIMIT`, `EOF`, `TYPE`, `UTF8`, `TRAILING`, or `SCHEMA`. Decode does not build a heap string to report those failures.

@@ -10,4 +10,6 @@ Tensor payloads and decoded byte lists borrow the input buffer. A trusted reader
 
 Rattle's standard library in this pin has no JSON crate and no `std::process::Command`. `src/json.rs` parses the schema subset and the golden file. The oracle runs in Python before the test program starts, and the program only reads `build/oracle-bytes.json`.
 
-The target is native x86-64 Linux. That is the only target this compiler builds.
+The target is native x86-64 Linux. That is the only target this compiler builds. Numeric slice writers copy in-memory bytes, which matches the wire on that target.
+
+`scripts/rattle-build.sh` passes `--no-debug-assertions` unless `RATTLE_DEBUG=1`. The debug build encodes twice and checks the length. Tests set the variable. Equal dict keys are legal. The encoder's sort is stable.

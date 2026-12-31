@@ -281,9 +281,19 @@ struct UseSet {
     write_i32: bool,
     write_i64: bool,
     write_u8: bool,
+    write_u8s: bool,
+    write_i8s: bool,
     write_u16: bool,
     write_u32: bool,
     write_u64: bool,
+    write_i16s: bool,
+    write_i32s: bool,
+    write_i64s: bool,
+    write_u16s: bool,
+    write_u32s: bool,
+    write_u64s: bool,
+    write_f32s: bool,
+    write_f64s: bool,
     write_str: bool,
     write_count: bool,
 }
@@ -309,7 +319,19 @@ impl UseSet {
             }
             Ty::List(inner) => {
                 self.write_count = true;
-                self.note(inner);
+                match inner.as_ref() {
+                    Ty::U8 => self.write_u8s = true,
+                    Ty::I8 => self.write_i8s = true,
+                    Ty::I16 => self.write_i16s = true,
+                    Ty::I32 => self.write_i32s = true,
+                    Ty::I64 => self.write_i64s = true,
+                    Ty::U16 => self.write_u16s = true,
+                    Ty::U32 => self.write_u32s = true,
+                    Ty::U64 => self.write_u64s = true,
+                    Ty::F32 => self.write_f32s = true,
+                    Ty::F64 => self.write_f64s = true,
+                    _ => self.note(inner),
+                }
             }
             Ty::Map(inner) => {
                 self.btree = true;
@@ -332,16 +354,26 @@ impl UseSet {
         push(self.write_bytes, "write_bytes");
         push(self.write_count, "write_count");
         push(self.write_f32, "write_f32");
+        push(self.write_f32s, "write_f32s");
         push(self.write_f64, "write_f64");
+        push(self.write_f64s, "write_f64s");
         push(self.write_i16, "write_i16");
+        push(self.write_i16s, "write_i16s");
         push(self.write_i32, "write_i32");
+        push(self.write_i32s, "write_i32s");
         push(self.write_i64, "write_i64");
+        push(self.write_i64s, "write_i64s");
         push(self.write_i8, "write_i8");
         push(self.write_str, "write_str");
         push(self.write_u16, "write_u16");
+        push(self.write_u16s, "write_u16s");
         push(self.write_u32, "write_u32");
+        push(self.write_u32s, "write_u32s");
         push(self.write_u64, "write_u64");
+        push(self.write_u64s, "write_u64s");
         push(self.write_u8, "write_u8");
+        push(self.write_u8s, "write_u8s");
+        push(self.write_i8s, "write_i8s");
         kiln.sort();
         kiln.dedup();
         let mut out = String::new();
@@ -540,18 +572,28 @@ fn write_expr(expr: &str, ty: &Ty, borrowed: bool) -> Result<String, String> {
 }
 
 fn list_write(expr: &str, inner: &Ty) -> Result<String, String> {
+    let bulk = match inner {
+        Ty::U8 => Some("write_u8s"),
+        Ty::I8 => Some("write_i8s"),
+        Ty::I16 => Some("write_i16s"),
+        Ty::I32 => Some("write_i32s"),
+        Ty::I64 => Some("write_i64s"),
+        Ty::U16 => Some("write_u16s"),
+        Ty::U32 => Some("write_u32s"),
+        Ty::U64 => Some("write_u64s"),
+        Ty::F32 => Some("write_f32s"),
+        Ty::F64 => Some("write_f64s"),
+        _ => None,
+    };
+    if let Some(func) = bulk {
+        return Ok(format!(
+            "write_count(out, {expr}.len(), DEFAULT_CAP)?; {func}(out, {expr}.as_slice());"
+        ));
+    }
     let body: String = match inner {
         Ty::Bool => "write_bool(out, *item);".to_string(),
-        Ty::I8 => "write_i8(out, *item);".to_string(),
-        Ty::I16 => "write_i16(out, *item);".to_string(),
-        Ty::I32 => "write_i32(out, *item);".to_string(),
-        Ty::I64 => "write_i64(out, *item);".to_string(),
-        Ty::U8 => "write_u8(out, *item);".to_string(),
-        Ty::U16 => "write_u16(out, *item);".to_string(),
-        Ty::U32 => "write_u32(out, *item);".to_string(),
-        Ty::U64 => "write_u64(out, *item);".to_string(),
-        Ty::F32 => "write_f32(out, *item);".to_string(),
-        Ty::F64 => "write_f64(out, *item);".to_string(),
+        Ty::I8 | Ty::U8 | Ty::I16 | Ty::I32 | Ty::I64 | Ty::U16 | Ty::U32 | Ty::U64 | Ty::F32
+        | Ty::F64 => unreachable!("bulk numeric lists"),
         Ty::String => "write_str(out, item, DEFAULT_CAP)?;".to_string(),
         Ty::Bytes => "write_bytes(out, item, DEFAULT_CAP)?;".to_string(),
         Ty::List(_) | Ty::Map(_) => return Err("nested list or map lists are not emitted".into()),
@@ -599,10 +641,27 @@ fn read_expr(ty: &Ty, structs: &[StructDef], owned_string_ref: bool) -> Result<S
         Ty::Bytes => "reader.bytes()?.to_vec()".into(),
         Ty::List(inner) => {
             let min = min_of(inner, structs)?;
-            let one = read_item(inner)?;
-            format!(
-                "{{ let n = reader.list_count({min})?; let mut tmp = Vec::with_capacity(n as usize); for _ in 0..n {{ tmp.push({one}); }} tmp }}"
-            )
+            let bulk = match inner.as_ref() {
+                Ty::U8 => Some("u8_vec"),
+                Ty::I8 => Some("i8_vec"),
+                Ty::I16 => Some("i16_vec"),
+                Ty::I32 => Some("i32_vec"),
+                Ty::I64 => Some("i64_vec"),
+                Ty::U16 => Some("u16_vec"),
+                Ty::U32 => Some("u32_vec"),
+                Ty::U64 => Some("u64_vec"),
+                Ty::F32 => Some("f32_vec"),
+                Ty::F64 => Some("f64_vec"),
+                _ => None,
+            };
+            if let Some(method) = bulk {
+                format!("{{ let n = reader.list_count({min})?; reader.{method}(n)? }}")
+            } else {
+                let one = read_item(inner)?;
+                format!(
+                    "{{ let n = reader.list_count({min})?; let mut tmp = Vec::with_capacity(n as usize); for _ in 0..n {{ tmp.push({one}); }} tmp }}"
+                )
+            }
         }
         Ty::Map(inner) => {
             let min = min_of(inner, structs)?;
