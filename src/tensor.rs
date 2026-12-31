@@ -91,48 +91,92 @@ fn lu64(buf: &[u8], i: usize) -> u64 {
     ])
 }
 
-fn word_at(buf: &[u8], index: usize) -> u64 {
-    // SAFETY: callers pass an index with eight bytes still in `buf`. The load
-    // is little-endian because this compiler only builds x86-64.
-    unsafe { std::ptr::read_unaligned(buf.as_ptr().add(index).cast::<u64>()) }
-}
-
 fn zeros(buf: &[u8]) -> bool {
-    let mut index = 0;
-    while index + 8 <= buf.len() {
-        if word_at(buf, index) != 0 {
+    let mut ptr = buf.as_ptr();
+    let mut rem = buf.len();
+    let mut acc0 = 0u64;
+    let mut acc1 = 0u64;
+    let mut acc2 = 0u64;
+    let mut acc3 = 0u64;
+    // SAFETY: pointer increments stay within `buf[..buf.len()]`, and x86-64
+    // supports unaligned `u64` loads.
+    unsafe {
+        while rem >= 32 {
+            acc0 |= std::ptr::read_unaligned(ptr.cast::<u64>());
+            acc1 |= std::ptr::read_unaligned(ptr.add(8).cast::<u64>());
+            acc2 |= std::ptr::read_unaligned(ptr.add(16).cast::<u64>());
+            acc3 |= std::ptr::read_unaligned(ptr.add(24).cast::<u64>());
+            ptr = ptr.add(32);
+            rem -= 32;
+        }
+        while rem >= 8 {
+            acc0 |= std::ptr::read_unaligned(ptr.cast::<u64>());
+            ptr = ptr.add(8);
+            rem -= 8;
+        }
+        if (acc0 | acc1 | acc2 | acc3) != 0 {
             return false;
         }
-        index += 8;
-    }
-    while index < buf.len() {
-        if buf[index] != 0 {
-            return false;
+        let mut tail = 0u8;
+        while rem > 0 {
+            tail |= *ptr;
+            ptr = ptr.add(1);
+            rem -= 1;
         }
-        index += 1;
+        tail == 0
     }
-    true
 }
 
 /// Every byte is 0 or 1. A word whose high bits are clear has only those bytes.
-fn bool_bytes(buf: &[u8]) -> bool {
-    let mask = 0xfefefefefefefefeu64;
-    let mut index = 0;
-    let mut acc = 0u64;
-    while index + 8 <= buf.len() {
-        acc |= word_at(buf, index) & mask;
-        index += 8;
-    }
-    if acc != 0 {
-        return false;
-    }
-    while index < buf.len() {
-        if buf[index] > 1 {
+pub(crate) fn bool_bytes(buf: &[u8]) -> bool {
+    let mut ptr = buf.as_ptr();
+    let mut rem = buf.len();
+    let mut acc0 = 0u64;
+    let mut acc1 = 0u64;
+    let mut acc2 = 0u64;
+    let mut acc3 = 0u64;
+    // SAFETY: pointer increments stay within `buf[..buf.len()]`, and x86-64
+    // supports unaligned `u64` loads.
+    unsafe {
+        while rem >= 32 {
+            acc0 |= std::ptr::read_unaligned(ptr.cast::<u64>());
+            acc1 |= std::ptr::read_unaligned(ptr.add(8).cast::<u64>());
+            acc2 |= std::ptr::read_unaligned(ptr.add(16).cast::<u64>());
+            acc3 |= std::ptr::read_unaligned(ptr.add(24).cast::<u64>());
+            ptr = ptr.add(32);
+            rem -= 32;
+        }
+        while rem >= 8 {
+            acc0 |= std::ptr::read_unaligned(ptr.cast::<u64>());
+            ptr = ptr.add(8);
+            rem -= 8;
+        }
+        if ((acc0 | acc1 | acc2 | acc3) & 0xfefe_fefe_fefe_fefe) != 0 {
             return false;
         }
-        index += 1;
+        let mut tail = 0u8;
+        while rem > 0 {
+            tail |= *ptr;
+            ptr = ptr.add(1);
+            rem -= 1;
+        }
+        (tail & 0xfe) == 0
     }
-    true
+}
+
+#[inline(always)]
+unsafe fn read_u16_at(buf: &[u8], i: usize) -> u16 {
+    std::ptr::read_unaligned(buf.as_ptr().add(i).cast::<u16>())
+}
+
+#[inline(always)]
+unsafe fn read_u32_at(buf: &[u8], i: usize) -> u32 {
+    std::ptr::read_unaligned(buf.as_ptr().add(i).cast::<u32>())
+}
+
+#[inline(always)]
+unsafe fn read_u64_at(buf: &[u8], i: usize) -> u64 {
+    std::ptr::read_unaligned(buf.as_ptr().add(i).cast::<u64>())
 }
 
 struct Raw<'a> {
@@ -387,6 +431,8 @@ pub fn decode_tensors<'a>(buf: &'a [u8], opts: DecodeOpts) -> Result<TensorDir<'
     let mut name_parts: Vec<&[u8]> = Vec::new();
     let mut layout_parts: Vec<&[u8]> = Vec::new();
     let mut seen: Vec<&[u8]> = Vec::new();
+    let mut seen_set: std::collections::HashSet<&[u8]> = std::collections::HashSet::new();
+    let use_set = count > 16;
     for (index, item) in raw.iter_mut().enumerate() {
         let base = HEADER + index * DESC;
         if buf[base + 3] != 0 {
@@ -406,10 +452,16 @@ pub fn decode_tensors<'a>(buf: &'a [u8], opts: DecodeOpts) -> Result<TensorDir<'
             }
             let name = &heap[item.name_off as usize..end as usize];
             let text = utf8(name, opts.trusted)?;
-            if seen.contains(&name) {
-                return Err(Error::Type);
+            if use_set {
+                if !seen_set.insert(name) {
+                    return Err(Error::Type);
+                }
+            } else {
+                if seen.contains(&name) {
+                    return Err(Error::Type);
+                }
+                seen.push(name);
             }
-            seen.push(name);
             name_parts.push(name);
             item.name = Some(text);
         }
@@ -433,29 +485,7 @@ pub fn decode_tensors<'a>(buf: &'a [u8], opts: DecodeOpts) -> Result<TensorDir<'
         return Err(Error::Type);
     }
 
-    if raw.len() > 1 {
-        let mut ranges: Vec<(u64, u64)> = Vec::with_capacity(raw.len());
-        for item in &raw {
-            let item_end = add_u64(u128::from(item.byte_offset), u128::from(item.byte_length))?;
-            if item_end > payload_bytes {
-                return Err(Error::Type);
-            }
-            ranges.push((item.byte_offset, item_end));
-            check_tensor(item)?;
-        }
-        for left in 0..ranges.len() {
-            for right in (left + 1)..ranges.len() {
-                let (a0, a1) = ranges[left];
-                let (b0, b1) = ranges[right];
-                if a0 == a1 || b0 == b1 {
-                    continue;
-                }
-                if a0 < b1 && b0 < a1 {
-                    return Err(Error::Type);
-                }
-            }
-        }
-    } else if let Some(item) = raw.first() {
+    for item in &raw {
         let item_end = add_u64(u128::from(item.byte_offset), u128::from(item.byte_length))?;
         if item_end > payload_bytes {
             return Err(Error::Type);
@@ -538,89 +568,113 @@ fn try_plain_one<'a>(buf: &'a [u8], opts: DecodeOpts) -> Option<TensorDir<'a>> {
     if buf.len() < 192 || opts.cap == 0 {
         return None;
     }
-    if &buf[0..4] != b"KLNT" || buf[4] != 2 || buf[5] != FLAG_LE || lu16(buf, 6) != 0 {
-        return None;
-    }
-    if lu32(buf, 8) != 1 || lu32(buf, 12) != 0 || lu64(buf, 24) != DESC as u64 {
-        return None;
-    }
-    if !zeros(&buf[32..HEADER]) {
-        return None;
-    }
-    let base = HEADER;
-    if buf[base + 3] != 0 || !zeros(&buf[base + 112..base + DESC]) {
-        return None;
-    }
-    if lu16(buf, base + 4) != 0xffff
-        || lu16(buf, base + 6) != 0
-        || lu16(buf, base + 8) != 0xffff
-        || lu16(buf, base + 10) != 0
-        || lu32(buf, base + 12) != 0
-    {
-        return None;
-    }
-    let dtype = lu16(buf, base);
-    let width = whole_size(dtype)?;
-    let rank = buf[base + 2];
-    if rank > 8 {
-        return None;
-    }
-    let mut shape = [0u64; 8];
-    for (dim, slot) in shape.iter_mut().enumerate() {
-        *slot = lu64(buf, base + 48 + 8 * dim);
-    }
-    if shape[rank as usize..].iter().any(|dim| *dim != 0) {
-        return None;
-    }
-    let count = element_count(rank, &shape).ok()?;
-    let expect = mul_u64(count as u128, width as u128).ok()?;
-    let byte_offset = lu64(buf, base + 32);
-    let byte_length = lu64(buf, base + 40);
-    if byte_offset != 0 || byte_length != expect {
-        return None;
-    }
-    let payload_bytes = lu64(buf, 16);
-    if payload_bytes != byte_length {
-        return None;
-    }
-    let payload_len = usize::try_from(byte_length).ok()?;
-    let block_end = 192usize.checked_add(payload_len)?;
-    if block_end > buf.len() || (opts.standalone && block_end != buf.len()) {
-        return None;
-    }
-    if !opts.trusted {
-        let scheme = lu16(buf, base + 16);
-        if scheme != 0
-            || lu16(buf, base + 18) != 0xffff
-            || lu32(buf, base + 20) != 0
-            || lu32(buf, base + 24) != 0xffff_ffff
-            || lu32(buf, base + 28) != 0xffff_ffff
+    // SAFETY: `buf.len() >= 192` guarantees all header (0..64) and first
+    // descriptor (64..192) reads are in bounds. x86-64 is little-endian.
+    unsafe {
+        if read_u32_at(buf, 0) != u32::from_le_bytes(*b"KLNT")
+            || *buf.get_unchecked(4) != 2
+            || *buf.get_unchecked(5) != FLAG_LE
+            || read_u16_at(buf, 6) != 0
         {
             return None;
         }
-        if dtype == DTYPE_BOOL && buf[192..block_end].iter().any(|byte| *byte > 1) {
+        if read_u32_at(buf, 8) != 1
+            || read_u32_at(buf, 12) != 0
+            || read_u64_at(buf, 24) != DESC as u64
+        {
             return None;
         }
+        if (read_u64_at(buf, 32)
+            | read_u64_at(buf, 40)
+            | read_u64_at(buf, 48)
+            | read_u64_at(buf, 56))
+            != 0
+        {
+            return None;
+        }
+        let base = HEADER;
+        if *buf.get_unchecked(base + 3) != 0
+            || (read_u64_at(buf, base + 112) | read_u64_at(buf, base + 120)) != 0
+        {
+            return None;
+        }
+        if read_u16_at(buf, base + 4) != 0xffff
+            || read_u16_at(buf, base + 6) != 0
+            || read_u16_at(buf, base + 8) != 0xffff
+            || read_u16_at(buf, base + 10) != 0
+            || read_u32_at(buf, base + 12) != 0
+        {
+            return None;
+        }
+        let dtype = read_u16_at(buf, base);
+        let width = whole_size(dtype)?;
+        let rank = *buf.get_unchecked(base + 2);
+        if rank > 8 {
+            return None;
+        }
+        let mut shape = [0u64; 8];
+        for (dim, slot) in shape.iter_mut().enumerate() {
+            *slot = read_u64_at(buf, base + 48 + 8 * dim);
+        }
+        for dim in (rank as usize)..8 {
+            if shape[dim] != 0 {
+                return None;
+            }
+        }
+        let count = element_count(rank, &shape).ok()?;
+        let expect = mul_u64(count as u128, width as u128).ok()?;
+        let byte_offset = read_u64_at(buf, base + 32);
+        let byte_length = read_u64_at(buf, base + 40);
+        if byte_offset != 0 || byte_length != expect {
+            return None;
+        }
+        let payload_bytes = read_u64_at(buf, 16);
+        if payload_bytes != byte_length {
+            return None;
+        }
+        let payload_len = usize::try_from(byte_length).ok()?;
+        let block_end = 192usize.checked_add(payload_len)?;
+        if block_end > buf.len() || (opts.standalone && block_end != buf.len()) {
+            return None;
+        }
+        let quant_scheme = read_u16_at(buf, base + 16);
+        let quant_axis = read_u16_at(buf, base + 18);
+        let group_size = read_u32_at(buf, base + 20);
+        let scale_index = read_u32_at(buf, base + 24);
+        let outer_index = read_u32_at(buf, base + 28);
+        if !opts.trusted {
+            if quant_scheme != 0
+                || quant_axis != 0xffff
+                || group_size != 0
+                || scale_index != 0xffff_ffff
+                || outer_index != 0xffff_ffff
+            {
+                return None;
+            }
+            if dtype == DTYPE_BOOL && !bool_bytes(&buf[192..block_end]) {
+                return None;
+            }
+        }
+        let data = &buf[192..block_end];
+        Some(TensorDir {
+            tensors: vec![Tensor {
+                name: None,
+                dtype,
+                rank,
+                shape,
+                quant_scheme,
+                quant_axis,
+                group_size,
+                scale_index,
+                outer_index,
+                block_size: 0,
+                layout: None,
+                data,
+            }],
+            block_len: block_end,
+            names: false,
+        })
     }
-    let data = &buf[192..block_end];
-    Some(TensorDir {
-        tensors: vec![Tensor {
-            name: None,
-            dtype,
-            rank,
-            shape,
-            quant_scheme: lu16(buf, base + 16),
-            quant_axis: lu16(buf, base + 18),
-            group_size: lu32(buf, base + 20),
-            scale_index: lu32(buf, base + 24),
-            outer_index: lu32(buf, base + 28),
-            block_size: 0,
-            layout: None,
-            data,
-        }],
-        block_len: block_end,
-        names: false,
-    })
 }
 
 fn heap_matches(heap: &[u8], names: &[&[u8]], layouts: &[&[u8]]) -> bool {
@@ -775,17 +829,26 @@ fn encode_plain_one(tensor: &Tensor<'_>, out: &mut Vec<u8>, cap: u64) -> Result<
     }
     let payload = tensor.data.len();
     let total = 192usize.checked_add(payload).ok_or(Error::Limit)?;
-    let mut head = [0u8; 192];
-    head[0..4].copy_from_slice(b"KLNT");
-    head[4] = 2;
-    head[5] = FLAG_LE;
-    put_u32(&mut head, 8, 1);
-    put_u64(&mut head, 16, payload as u64);
-    put_u64(&mut head, 24, DESC as u64);
-    write_desc(&mut head[HEADER..], tensor, 0xffff, 0, 0xffff, 0, 0);
+    let start = out.len();
     out.reserve(total);
-    out.extend_from_slice(&head);
-    out.extend_from_slice(tensor.data);
+    // SAFETY: `reserve(total)` ensures `start + total <= out.capacity()`.
+    // Header+descriptor bytes are zeroed and populated before `set_len`.
+    unsafe {
+        let dst = out.as_mut_ptr().add(start);
+        std::ptr::write_bytes(dst, 0, 192);
+        let head = std::slice::from_raw_parts_mut(dst, 192);
+        head[0..4].copy_from_slice(b"KLNT");
+        head[4] = 2;
+        head[5] = FLAG_LE;
+        put_u32(head, 8, 1);
+        put_u64(head, 16, payload as u64);
+        put_u64(head, 24, DESC as u64);
+        write_desc(&mut head[HEADER..], tensor, 0xffff, 0, 0xffff, 0, 0);
+        if payload > 0 {
+            std::ptr::copy_nonoverlapping(tensor.data.as_ptr(), dst.add(192), payload);
+        }
+        out.set_len(start + total);
+    }
     Ok(())
 }
 
@@ -802,6 +865,8 @@ pub fn encode_tensors_into(
     }
     let laid = layout_tensors(tensors, cap)?;
     let start = out.len();
+    let total = laid.payload_base + laid.payload_len as usize;
+    out.reserve(total);
     // Zero only the header, descriptors, name heap, and alignment pad.
     // Payload bytes are copied below, so they are not cleared first.
     out.resize(start + laid.payload_base, 0);

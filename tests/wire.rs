@@ -198,3 +198,242 @@ pub fn struct_list_pool_reuse_keeps_values() {
     assert_eq!(decode(&schema, &raw_second).unwrap(), second);
     assert_eq!(decode(&schema, &raw_first).unwrap(), first);
 }
+
+pub fn bool_tensor_swar_lengths_and_positions() {
+    for len in [0usize, 1, 7, 8, 9, 31, 32, 33, 64, 65] {
+        let mut valid = vec![0u8; len];
+        for (i, b) in valid.iter_mut().enumerate() {
+            *b = (i & 1) as u8;
+        }
+        // Single-tensor path (`try_plain_one`)
+        let t = Tensor::new(kiln::DTYPE_BOOL, &valid).with_shape(&[len as u64]);
+        let raw = encode_tensors(&[t], DEFAULT_CAP).unwrap();
+        let back = decode_tensors(&raw, DecodeOpts::default()).unwrap();
+        assert_eq!(back.tensors[0].data, valid.as_slice());
+
+        // Multi-tensor path
+        let lead = Tensor::new(kiln::DTYPE_U8, &[1, 2, 3]).with_shape(&[3]);
+        let mraw = encode_tensors(&[lead, t], DEFAULT_CAP).unwrap();
+        let mback = decode_tensors(&mraw, DecodeOpts::default()).unwrap();
+        assert_eq!(mback.tensors[1].data, valid.as_slice());
+
+        if len > 0 {
+            for pos in [0usize, len / 2, len - 1] {
+                let mut bad = valid.clone();
+                bad[pos] = 2;
+                let bt = Tensor::new(kiln::DTYPE_BOOL, &bad).with_shape(&[len as u64]);
+                let braw = encode_tensors(&[bt], DEFAULT_CAP).unwrap();
+                assert_eq!(
+                    decode_tensors(&braw, DecodeOpts::default()).unwrap_err(),
+                    Error::Type,
+                    "single len={len} pos={pos}"
+                );
+                let mbraw = encode_tensors(&[lead, bt], DEFAULT_CAP).unwrap();
+                assert_eq!(
+                    decode_tensors(&mbraw, DecodeOpts::default()).unwrap_err(),
+                    Error::Type,
+                    "multi len={len} pos={pos}"
+                );
+            }
+        }
+    }
+}
+
+pub fn swar_ascii_and_utf8_strings() {
+    for len in 0usize..=40 {
+        let ascii = "a".repeat(len);
+        let raw = encode(&Schema::Str, &Value::str(ascii.as_str())).unwrap();
+        let back = decode(&Schema::Str, &raw).unwrap();
+        assert_eq!(back, Value::Str(Cow::Borrowed(ascii.as_str())));
+
+        if len >= 2 {
+            let mut text = String::from("é");
+            while text.len() < len {
+                text.push('x');
+            }
+            let raw = encode(&Schema::Str, &Value::str(text.as_str())).unwrap();
+            let back = decode(&Schema::Str, &raw).unwrap();
+            assert_eq!(back, Value::Str(Cow::Borrowed(text.as_str())));
+        }
+
+        for off in [0usize, 3, 4, 7, 8, 31, 32, 33] {
+            if off >= len {
+                continue;
+            }
+            let mut bad = Vec::with_capacity(4 + len);
+            bad.extend_from_slice(&(len as u32).to_le_bytes());
+            bad.resize(4 + len, b'z');
+            bad[4 + off] = 0xff;
+            assert_eq!(
+                decode(&Schema::Str, &bad).unwrap_err(),
+                Error::Utf8,
+                "utf8 len={len} off={off}"
+            );
+        }
+    }
+}
+
+pub fn primitive_lists_round_trip_and_errors() {
+    // list<bool>
+    let bschema = Schema::list(Schema::Bool);
+    let bval = Value::List(vec![Value::Bool(false), Value::Bool(true), Value::Bool(false)]);
+    let braw = encode(&bschema, &bval).unwrap();
+    assert_eq!(decode(&bschema, &braw).unwrap(), bval);
+    let mut bbad = braw.clone();
+    bbad[5] = 2;
+    assert_eq!(decode(&bschema, &bbad).unwrap_err(), Error::Type);
+    assert_eq!(decode(&bschema, &braw[..5]).unwrap_err(), Error::Eof);
+    assert_eq!(
+        encode(&bschema, &Value::List(vec![Value::U8(1)])).unwrap_err(),
+        Error::Type
+    );
+
+    // list<i16>
+    let s = Schema::list(Schema::I16);
+    let v = Value::List(vec![Value::I16(-32000), Value::I16(0), Value::I16(12345)]);
+    let r = encode(&s, &v).unwrap();
+    assert_eq!(decode(&s, &r).unwrap(), v);
+    assert_eq!(decode(&s, &r[..5]).unwrap_err(), Error::Eof);
+    assert_eq!(encode(&s, &Value::List(vec![Value::U16(1)])).unwrap_err(), Error::Type);
+
+    // list<u16>
+    let s = Schema::list(Schema::U16);
+    let v = Value::List(vec![Value::U16(0), Value::U16(42), Value::U16(65535)]);
+    let r = encode(&s, &v).unwrap();
+    assert_eq!(decode(&s, &r).unwrap(), v);
+    assert_eq!(encode(&s, &Value::List(vec![Value::I16(1)])).unwrap_err(), Error::Type);
+
+    // list<i32>
+    let s = Schema::list(Schema::I32);
+    let v = Value::List(vec![Value::I32(-1), Value::I32(0), Value::I32(99999)]);
+    let r = encode(&s, &v).unwrap();
+    assert_eq!(decode(&s, &r).unwrap(), v);
+    assert_eq!(encode(&s, &Value::List(vec![Value::U32(1)])).unwrap_err(), Error::Type);
+
+    // list<u32>
+    let s = Schema::list(Schema::U32);
+    let v = Value::List(vec![Value::U32(0), Value::U32(7), Value::U32(u32::MAX)]);
+    let r = encode(&s, &v).unwrap();
+    assert_eq!(decode(&s, &r).unwrap(), v);
+    assert_eq!(encode(&s, &Value::List(vec![Value::I32(1)])).unwrap_err(), Error::Type);
+
+    // list<u64>
+    let s = Schema::list(Schema::U64);
+    let v = Value::List(vec![Value::U64(0), Value::U64(123), Value::U64(u64::MAX)]);
+    let r = encode(&s, &v).unwrap();
+    assert_eq!(decode(&s, &r).unwrap(), v);
+    assert_eq!(encode(&s, &Value::List(vec![Value::I64(1)])).unwrap_err(), Error::Type);
+
+    // list<str>
+    let s = Schema::list(Schema::Str);
+    let v = Value::List(vec![Value::str("alpha"), Value::str(""), Value::str("beta")]);
+    let r = encode(&s, &v).unwrap();
+    assert_eq!(decode(&s, &r).unwrap(), v);
+    assert_eq!(encode(&s, &Value::List(vec![Value::U8(1)])).unwrap_err(), Error::Type);
+    let mut bad_str = r.clone();
+    bad_str[8] = 0xff;
+    assert_eq!(decode(&s, &bad_str).unwrap_err(), Error::Utf8);
+}
+
+pub fn fixed_and_variable_scalar_struct_lists() {
+    // Fixed-width scalar struct WITH bool
+    let s_bool = Schema::list(Schema::struct_fields([
+        ("id", Schema::I64),
+        ("score", Schema::F32),
+        ("ok", Schema::Bool),
+    ]));
+    let v = Value::List(vec![
+        Value::Struct(vec![Value::I64(10), Value::from_f32(1.5), Value::Bool(true)]),
+        Value::Struct(vec![Value::I64(-20), Value::from_f32(-0.0), Value::Bool(false)]),
+    ]);
+    let raw = encode(&s_bool, &v).unwrap();
+    assert_eq!(decode(&s_bool, &raw).unwrap(), v);
+    assert_eq!(decode(&s_bool, &raw).unwrap(), v);
+    let mut bad = raw.clone();
+    // 4 (count) + 13 (row 0) + 12 (id+score of row 1) = 29
+    bad[29] = 2;
+    assert_eq!(decode(&s_bool, &bad).unwrap_err(), Error::Type);
+
+    // Fixed-width scalar struct WITHOUT bool (infallible single-borrow pool path)
+    let s_plain = Schema::list(Schema::struct_fields([
+        ("id", Schema::I64),
+        ("score", Schema::F32),
+    ]));
+    let vp = Value::List(vec![
+        Value::Struct(vec![Value::I64(1), Value::from_f32(2.0)]),
+        Value::Struct(vec![Value::I64(2), Value::from_f32(3.0)]),
+    ]);
+    let rawp = encode(&s_plain, &vp).unwrap();
+    assert_eq!(decode(&s_plain, &rawp).unwrap(), vp);
+    assert_eq!(decode(&s_plain, &rawp).unwrap(), vp);
+
+    // Variable-width scalar struct list (`i32, i32, str`) with invalid UTF-8 on element 2
+    let s_var = Schema::list(Schema::struct_fields([
+        ("x", Schema::I32),
+        ("y", Schema::I32),
+        ("label", Schema::Str),
+    ]));
+    let vv = Value::List(vec![
+        Value::Struct(vec![Value::I32(1), Value::I32(2), Value::str("ok")]),
+        Value::Struct(vec![Value::I32(3), Value::I32(4), Value::str("no")]),
+    ]);
+    let mut rawv = encode(&s_var, &vv).unwrap();
+    // 4 (count) + 14 (row 0: 8+4+2) + 12 (x+y+len of row 1) = 30
+    rawv[30] = 0xff;
+    assert_eq!(decode(&s_var, &rawv).unwrap_err(), Error::Utf8);
+}
+
+pub fn multi_tensor_twenty_named_and_errors() {
+    let names: Vec<String> = (0..20).map(|i| format!("t{i:02}")).collect();
+    let payloads: Vec<Vec<u8>> = (0..20).map(|i| vec![i as u8; 4]).collect();
+    let mut tensors = Vec::with_capacity(20);
+    for i in 0..20 {
+        let mut t = Tensor::new(kiln::DTYPE_U8, &payloads[i]).with_shape(&[4]);
+        t.name = Some(&names[i]);
+        tensors.push(t);
+    }
+    let raw = encode_tensors(&tensors, DEFAULT_CAP).unwrap();
+    let back = decode_tensors(&raw, DecodeOpts::default()).unwrap();
+    assert_eq!(back.tensors.len(), 20);
+    for i in 0..20 {
+        assert_eq!(back.tensors[i].name, Some(names[i].as_str()));
+        assert_eq!(back.tensors[i].data, payloads[i].as_slice());
+    }
+
+    // Duplicate name across >16 tensors -> Error::Type
+    let mut dup_tensors = tensors.clone();
+    dup_tensors[19].name = Some(&names[0]);
+    let dup_raw = encode_tensors(&dup_tensors, DEFAULT_CAP).unwrap();
+    assert_eq!(decode_tensors(&dup_raw, DecodeOpts::default()).unwrap_err(), Error::Type);
+
+    // Overlapping byte ranges in a 2-tensor directory -> Error::Type
+    let pair = [
+        Tensor::new(kiln::DTYPE_U8, &[1u8; 4]).with_shape(&[4]),
+        Tensor::new(kiln::DTYPE_U8, &[2u8; 4]).with_shape(&[4]),
+    ];
+    let mut ov = encode_tensors(&pair, DEFAULT_CAP).unwrap();
+    // Descriptor 1 starts at 64 + 128 = 192; byte_offset is at +32 = 224.
+    ov[224..232].copy_from_slice(&0u64.to_le_bytes());
+    assert_eq!(decode_tensors(&ov, DecodeOpts::default()).unwrap_err(), Error::Type);
+}
+
+pub fn dict_sorted_unsorted_and_equal_keys() {
+    let schema = Schema::dict(Schema::I32);
+    // Already sorted with equal keys
+    let sorted = Value::Dict(vec![
+        (Cow::Borrowed("a"), Value::I32(1)),
+        (Cow::Borrowed("a"), Value::I32(2)),
+        (Cow::Borrowed("b"), Value::I32(3)),
+    ]);
+    let raw = encode(&schema, &sorted).unwrap();
+    assert_eq!(decode(&schema, &raw).unwrap(), sorted);
+
+    // Unsorted with equal keys
+    let unsorted = Value::Dict(vec![
+        (Cow::Borrowed("b"), Value::I32(3)),
+        (Cow::Borrowed("a"), Value::I32(1)),
+        (Cow::Borrowed("a"), Value::I32(2)),
+    ]);
+    assert_eq!(encode(&schema, &unsorted).unwrap(), raw);
+    assert_eq!(decode(&schema, &raw).unwrap(), sorted);
+}
