@@ -29,7 +29,7 @@ bash scripts/ci-setup.sh
 bash scripts/run-tests.sh
 ```
 
-Tag `v0.2.0` is the current tree. `scripts/rattle-build.sh` compiles without the debug size walk, so encode writes each value once. `scripts/run-tests.sh` sets `RATTLE_DEBUG=1` and keeps that walk.
+This tree is version 0.2.0. `scripts/rattle-build.sh` compiles without the debug size walk, so encode writes each value once. `scripts/run-tests.sh` sets `RATTLE_DEBUG=1` and keeps that walk.
 
 ## What it reads and writes
 
